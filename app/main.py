@@ -1,0 +1,102 @@
+from fastapi import FastAPI,Response,status,HTTPException
+from fastapi.params import Body
+from pydantic import BaseModel
+from typing import Optional
+from random import randrange
+import psycopg2
+from psycopg2.extras import RealDictCursor
+import time
+
+app=FastAPI()
+
+class Post(BaseModel):
+    title: str
+    content: str
+    is_published: bool = True
+    
+
+try:
+    conn = psycopg2.connect(host='localhost',database='FastAPI Database',user='postgres',password='Iamthebet25$',cursor_factory=RealDictCursor)
+    cursor=conn.cursor()
+    print("Database connection was succesfull")
+    
+except Exception as error: 
+    print("Connecting to database failed")
+    print("Error: ",error)
+    time.sleep(2)
+
+
+
+
+
+@app.get("/")
+def root():
+    return {"message": "welcome to api"}
+
+@app.get("/posts")
+def get_posts():
+    cursor.execute("""SELECT * FROM posts""")
+    posts = cursor.fetchall()
+    return {"data" : posts}
+
+
+@app.post("/posts", status_code=status.HTTP_201_CREATED)
+def create_posts(post: Post):
+    try:
+        cursor.execute(
+            """
+            INSERT INTO posts (title, content, is_published)
+            VALUES (%s, %s, %s)
+            RETURNING *
+            """,
+            (post.title, post.content, post.is_published)
+        )
+        new_post = cursor.fetchone()
+        conn.commit()
+        return {"data": new_post}
+
+    except Exception as error:
+        conn.rollback()  
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(error)
+        )
+
+
+@app.get("/posts/{id}")
+def get_post(id: int , response: Response):
+    cursor.execute("""SELECT * from posts WHERE id = %s """,(id,))
+    post=cursor.fetchone()
+    
+    
+    
+    if not post:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,detail=f"post with id: {id} was not found ")
+       
+    return {"post detail": post}
+
+
+@app.delete("/posts/{id}",status_code=status.HTTP_204_NO_CONTENT)
+def delete_post(id:int):
+    cursor.execute(""" DELETE FROM posts WHERE id =%s returning *""",(str(id),))
+    deleted_post=cursor.fetchone()
+    conn.commit()
+
+    if deleted_post==None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,detail=f"post with id : {id} does not exist")
+
+   
+ 
+
+@app.put("/posts/{id}")
+def update_post(id:int , post:Post):
+    index=find_index_post(id)
+    if index ==None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"post with id : {id} does not exist")
+
+    post_dict=post.dict()
+    post_dict['id']= id
+    my_posts[index] =post_dict
+    return {"data" : post_dict}
+
+    
