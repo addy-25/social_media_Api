@@ -6,15 +6,15 @@ SQLALCHEMY_DATABASE_URL = 'postgresql://postgres:Iamthebest25@localhost/fastapi_
 
 
 engine=create_engine(SQLALCHEMY_DATABASE_URL)
-SessionLocal =sessionmaker(autocommit= False,)
+SessionLocal =sessionmaker(autocommit= False,bind=engine)
 
 
 Base= declarative_base()
 
 
 def get_db():
-    db=SessiponLocal()
+    db=SessionLocal()
     try:
         yield db
     finally:
-        db.close
+        db.close 

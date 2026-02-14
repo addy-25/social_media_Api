@@ -1,16 +1,19 @@
 from fastapi import FastAPI,Response,status,HTTPException,Depends
 from fastapi.params import Body
 from pydantic import BaseModel
+from passlib.context import CryptContext
 from typing import Optional
 from random import randrange
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import time
-from . import models
+from . import models,schema
 from sqlalchemy.orm import Session
 from .database import engine,SessionLocal,get_db
+from app.schema import PostCreate,Post,UserOut,UserCreate
+from sqlalchemy.exc import IntegrityError
 
-
+pwd_context= CryptContext(schemes=["argon2"], deprecated="auto")
 models.Base.metadata.create_all(bind=engine)
 
 
@@ -19,10 +22,7 @@ models.Base.metadata.create_all(bind=engine)
 
 app=FastAPI()
 
-class Post(BaseModel):
-    title: str
-    content: str
-    is_published: bool = True
+
     
 
 try:
@@ -53,43 +53,31 @@ def test_posts(db:Session =Depends(get_db)):
 def get_posts():
     cursor.execute("""SELECT * FROM posts""")
     posts = cursor.fetchall()
-    return {"data" : posts}
+    return posts
 
 
-@app.post("/posts", status_code=status.HTTP_201_CREATED)
-def create_posts(post: Post):
-    try:
-        cursor.execute(
-            """
-            INSERT INTO posts (title, content, is_published)
-            VALUES (%s, %s, %s)
-            RETURNING *
-            """,
-            (post.title, post.content, post.is_published)
-        )
-        new_post = cursor.fetchone()
-        conn.commit()
-        return {"data": new_post}
+@app.post("/posts", status_code=status.HTTP_201_CREATED,response_model=schema.Post)
+def create_posts(post: PostCreate, db:Session =Depends(get_db)):
+    new_post=models.Post(title=post.title, content=post.content,published=post.published)
+    db.add(new_post)
+    db.commit()
+    db.refresh(new_post)
 
-    except Exception as error:
-        conn.rollback()  
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(error)
-        )
+    return new_post
+    
 
 
-@app.get("/posts/{id}")
-def get_post(id: int , response: Response):
-    cursor.execute("""SELECT * from posts WHERE id = %s """,(id,))
-    post=cursor.fetchone()
+
+@app.get("/posts/{id}",response_model=schema.Post)
+def get_post(id: int , response: Response,db:Session=Depends(get_db)):
+    
     
     
     
     if not post:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,detail=f"post with id: {id} was not found ")
        
-    return {"post detail": post}
+    return  post
 
 
 @app.delete("/posts/{id}",status_code=status.HTTP_204_NO_CONTENT)
@@ -104,16 +92,53 @@ def delete_post(id:int):
    
  
 
-@app.put("/posts/{id}")
-def update_post(id:int , post:Post):
-    cursor.execute(""" UPDATE posts SET title =%s,content=%s,is_published =%s WHERE id=%s RETURNING *""",(post.title,post.content,post.is_published,str(id),))
-    updated_post=cursor.fetchone()
-    conn.commit()
+@app.put("/posts/{id}" ,response_model=schema.Post)
+def update_post(id:int , updated_post: schema.PostCreate,db:Session =Depends(get_db)):
+   # cursor.execute(""" UPDATE posts SET title =%s,content=%s,published =%s WHERE id=%s RETURNING *""",(post.title,post.content,post.published,str(id),))
+    #updated_post=cursor.fetchone()
+    #conn.commit()
+    post_query=db.query(models.Post).filter(models.Post.id == id)
+
+    post = post_query.first()
     
-    if updated_post ==None:
+    if post ==None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"post with id : {id} does not exist")
 
+    post_query.update(updated_post.dict(),synchronize_session=False)
+
+    db.commit()
+    return  post_query.first()
+
     
-    return {"data" : updated_post}
+
+
+@app.post("/users", status_code=status.HTTP_201_CREATED,response_model=UserOut)
+def create_user(user : schema.UserCreate,db : Session= Depends(get_db)):
+
+    #hash password
+
+    
+
+    hashed_password = pwd_context.hash(user.password)
+    new_user = models.User(
+    email=user.email,
+    password=hashed_password
+
+)
+
+    try:
+     db.add(new_user)
+     db.commit()
+     db.refresh(new_user)
+     return new_user
+
+    except IntegrityError as e:
+     db.rollback()
+     raise HTTPException(
+        status_code=400,
+        detail="Email already exists"
+    )
+
+
 
     
